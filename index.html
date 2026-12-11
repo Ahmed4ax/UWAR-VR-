@@ -1,0 +1,82 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>غرفة ١٤ | تحقيق جماعي</title>
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@600&family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#10262b;--panel:#17363c;--ink:#e9f1ee;--paper:#dfe8d8;--dark:#142326;--lamp:#f2c14e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.8 'IBM Plex Sans Arabic',sans-serif}
+main{max-width:640px;margin:auto;padding:20px}h1,h2{font-family:'Reem Kufi',sans-serif;line-height:1.4}h1{font-size:2.6rem;margin:.2em 0}
+input,button,select{font:inherit;padding:10px 14px;border-radius:6px;border:1px solid #4d7378;background:var(--panel);color:var(--ink);margin:4px 0}
+input,select{width:100%}button{cursor:pointer}button.go{background:var(--lamp);color:var(--dark);border:0;font-weight:600}
+article{background:var(--paper);color:var(--dark);padding:12px 16px;margin:10px 0;border-radius:3px}
+article button{background:var(--dark)}.bar{position:sticky;top:0;background:var(--bg);padding:8px 0;border-bottom:1px solid #4d7378}[hidden]{display:none}
+</style></head><body><main>
+<section id="lobby"><h1>غرفة ١٤</h1><p>حلّوا القضية مع بعض، وتناقشوا بالصوت.</p>
+<input id="name" placeholder="اسمك" maxlength="20"><input id="code" placeholder="رمز الغرفة (اتركه فاضي لغرفة جديدة)" maxlength="8"><button class="go" id="enter">ادخل الغرفة</button></section>
+<section id="game" hidden>
+<div class="bar"><div id="who"></div><button id="mic">كتم المايك</button> <button id="invite">انسخ رابط الدعوة</button> <span id="note"></span></div>
+<h2>قضية الساعة المفقودة</h2><p>اختفت ساعة الجد من المجلس ليلة الخميس. في البيت ثلاثة: سلطان ونورة والسائق ماجد.</p>
+<h2>الإفادات</h2>
+<article><b>سلطان:</b> «ما دخلت المجلس من العصر. وبعدين وش أبي بساعة خربانة واقفة على تسع وربع؟»</article>
+<article><b>نورة:</b> «طلعت من المجلس الساعة ثمان، والساعة كانت تشتغل ومكانها.»</article>
+<article><b>ماجد:</b> «كنت برا من ثمان ونص إلى عشر. رجعت وشفت نور المجلس شغال.»</article>
+<h2>الأدلة</h2><p>أي دليل يفتحه واحد منكم يظهر للكل.</p><div id="clues"></div>
+<h2>التصويت</h2><select id="suspect"><option>سلطان</option><option>نورة</option><option>ماجد</option></select><button class="go" id="vote">صوّت</button>
+<div id="result" hidden><article id="verdict"></article><button id="reset">العبوا من جديد</button></div>
+</section><div id="audio"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+const CLUES=[['إيصال بنزين','باسم ماجد، الساعة ٩:١٠، من محطة بعيدة عن البيت.'],['أرضية المجلس','غبار تحت مكان الساعة، وعليه أثر كم ثوب رجالي.'],['رسالة في جوال الأب','«بكرة أنظف الساعة، فيه ورقة قديمة داخل إطارها».'],['مفتاح الدولاب','موجود في جيب ثوب سلطان.'],['صورة من نورة','التقطتها ٧:٥٠ والساعة معلقة وسليمة.']];
+let ws,stream,myId,peers={},params=new URLSearchParams(location.search);
+$('code').value=params.get('room')||'';
+const tx=m=>ws.readyState===1&&ws.send(JSON.stringify(m));
+function peer(id){
+  if(peers[id])return peers[id];
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  const audio=new Audio();audio.autoplay=true;$('audio').append(audio);
+  pc.onicecandidate=e=>e.candidate&&tx({type:'signal',to:id,data:{ice:e.candidate}});
+  pc.ontrack=e=>{audio.srcObject=e.streams[0]||new MediaStream([e.track]);audio.play().catch(()=>$('note').textContent='اضغط على الصفحة لتشغيل الصوت')};
+  return peers[id]={pc,audio,q:Promise.resolve()};
+}
+const addMic=pc=>stream&&stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+async function offer(id){
+  const {pc}=peer(id);if(stream)addMic(pc);else pc.addTransceiver('audio',{direction:'recvonly'});
+  await pc.setLocalDescription(await pc.createOffer());tx({type:'signal',to:id,data:{sdp:pc.localDescription}});
+}
+function signal(from,d){
+  const p=peer(from);
+  p.q=p.q.then(async()=>{
+    if(d.ice)return p.pc.addIceCandidate(d.ice);
+    await p.pc.setRemoteDescription(d.sdp);
+    if(d.sdp.type==='offer'){addMic(p.pc);await p.pc.setLocalDescription(await p.pc.createAnswer());tx({type:'signal',to:from,data:{sdp:p.pc.localDescription}})}
+  }).catch(console.error);
+}
+function render(s){
+  $('who').textContent='في الغرفة: '+s.players.map(p=>p.name+(p.voted?' ✓':'')).join('، ');
+  const ids=s.players.map(p=>p.id);
+  for(const id in peers)if(!ids.includes(id)){peers[id].pc.close();peers[id].audio.remove();delete peers[id]}
+  $('clues').replaceChildren(...CLUES.map((c,i)=>{const a=document.createElement('article');
+    if(s.found.includes(i))a.textContent=c[0]+': '+c[1];
+    else{const b=document.createElement('button');b.textContent='افحص '+c[0];b.onclick=()=>tx({type:'found',i});a.append(b)}return a}));
+  $('result').hidden=!s.result;$('vote').disabled=!!s.result;
+  if(s.result)$('verdict').textContent=(s.result.win?'حليتوها! ':'')+'اختياركم: '+s.result.pick+'. '+s.result.text;
+}
+$('enter').onclick=async()=>{
+  $('enter').disabled=true;
+  const code=($('code').value.trim()||Math.random().toString(36).slice(2,8)).toUpperCase();
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch{$('note').textContent='المايك غير متاح، تقدر تسمع فقط';$('mic').hidden=true}
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>tx({type:'join',code,name:$('name').value.trim()});
+  ws.onclose=()=>$('note').textContent='انقطع الاتصال، حدّث الصفحة';
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.type==='joined'){myId=m.id;$('lobby').hidden=true;$('game').hidden=false;history.replaceState(0,'','?room='+code);m.peers.forEach(offer)}
+    if(m.type==='signal')signal(m.from,m.data);
+    if(m.type==='state')render(m);
+    if(m.type==='tie')$('note').textContent='تعادل، تناقشوا وصوّتوا من جديد';
+    if(m.type==='full'){alert('الغرفة ممتلئة');location.reload()}
+  };
+};
+$('mic').onclick=()=>{const t=stream.getAudioTracks()[0];t.enabled=!t.enabled;$('mic').textContent=t.enabled?'كتم المايك':'شغّل المايك'};
+$('invite').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>$('note').textContent='انتسخ الرابط',()=>$('note').textContent=location.href);
+$('vote').onclick=()=>{tx({type:'vote',who:$('suspect').value});$('note').textContent='وصل صوتك'};
+$('reset').onclick=()=>{$('note').textContent='';tx({type:'reset'})};
+document.addEventListener('click',()=>Object.values(peers).forEach(p=>p.audio.play().catch(()=>{})));
+</script></body></html>
